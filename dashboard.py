@@ -1,67 +1,141 @@
 import streamlit as st
-from streamlit_autorefresh import st_autorefresh
 import ccxt
-import time
+import pandas as pd
+from streamlit_autorefresh import st_autorefresh
 
 st.set_page_config(
     page_title="BingX Paper Trading Dashboard",
-    page_icon="📊",
     layout="wide"
 )
 
-st_autorefresh(interval=10000, key="bingx_refresh")
-
 st.title("BingX Paper Trading Dashboard")
-st.caption("LIVE MARKET DATA | PAPER MODE ONLY")
+st.caption("Live Market Data | PAPER MODE ONLY")
 
-exchange = ccxt.bingx({
-    "enableRateLimit": True,
-    "options": {"defaultType": "swap"}
-})
+DROP_TRIGGER = 10
+MAX_TRADES = 5
+MARGIN = 100
+LEVERAGE = 5
 
-st.info("Dashboard connected to BingX public market data. No real orders.")
+st.info("Paper Mode Only - No real orders will be placed.")
 
-if st.button("Refresh Market Data"):
-    st.rerun()
+st_autorefresh(interval=60000, key="bingx_refresh")
 
-try:
+
+@st.cache_resource
+def connect_exchange():
+    return ccxt.bingx({
+        "enableRateLimit": True,
+        "options": {
+            "defaultType": "swap"
+        }
+    })
+
+
+exchange = connect_exchange()
+
+
+@st.cache_data(ttl=30)
+def get_market_data():
     tickers = exchange.fetch_tickers()
-
-    usdt_coins = []
+    coins = []
 
     for symbol, ticker in tickers.items():
+
         if not symbol.endswith("/USDT:USDT"):
             continue
 
         high = ticker.get("high")
         last = ticker.get("last")
 
-        if not high or not last or high <= 0:
+        if high is None or last is None:
+            continue
+
+        if high <= 0 or last <= 0:
             continue
 
         drop = ((high - last) / high) * 100
 
-        if drop >= 10:
-            usdt_coins.append({
-                "Coin": symbol,
-                "Last Price": last,
-                "24h Drop %": round(drop, 2)
-            })
+        coins.append({
+            "Coin": symbol,
+            "Last Price": last,
+            "24H Drop %": round(drop, 2)
+        })
 
-    st.subheader("Coins Down 10% or More")
+    df = pd.DataFrame(coins)
 
-    if usdt_coins:
-        st.dataframe(
-            usdt_coins,
-            use_container_width=True
-        )
+    if not df.empty:
+        df = df.sort_values(
+            by="24H Drop %",
+            ascending=False,
+            kind="mergesort"
+        ).reset_index(drop=True)
+
+        df.insert(0, "Rank", range(1, len(df) + 1))
+
+    return df
+
+
+st.subheader("Market Connection")
+
+try:
+    st.success("Connected to BingX public market data")
+
+    market_df = get_market_data()
+
+    if market_df.empty:
+        st.warning("No market data available.")
+
     else:
-        st.write("No qualifying coins right now.")
+        st.subheader("TOP 5 MOST DECLINED COINS")
+
+        top_five = market_df.head(MAX_TRADES)
+
+        st.dataframe(
+            top_five,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.subheader("ALL COINS - HIGHEST DROP FIRST")
+
+        st.dataframe(
+            market_df,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        eligible = top_five[
+            top_five["24H Drop %"] >= DROP_TRIGGER
+        ]
+
+        st.subheader("SHORT ENTRY ELIGIBLE COINS")
+
+        if eligible.empty:
+            st.warning(
+                "No Top 5 coin has reached 10% drop yet."
+            )
+        else:
+            st.dataframe(
+                eligible,
+                use_container_width=True,
+                hide_index=True
+            )
+
+        st.subheader("PAPER TRADING SETTINGS")
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        col1.metric("Margin", "100 VST")
+        col2.metric("Leverage", "5x")
+        col3.metric("Position Value", "500 VST")
+        col4.metric("Max Trades", "5")
+
+        st.caption(
+            "Trading execution and Profit/Loss are handled "
+            "separately by the paper trading worker."
+        )
 
 except Exception as error:
     st.error(f"Market data error: {error}")
 
-st.subheader("Paper Trading Status")
-st.write("Paper trade history connection: Coming next")
-st.write("Open positions connection: Coming next")
-st.write("Live Profit/Loss connection: Coming next")
+st.caption("Auto refresh: 60 seconds | BingX Public Market Data")
