@@ -65,4 +65,3 @@ st.subheader("Paper Trading Status")
 st.write("Paper trade history connection: Coming next")
 st.write("Open positions connection: Coming next")
 st.write("Live Profit/Loss connection: Coming next")
-
